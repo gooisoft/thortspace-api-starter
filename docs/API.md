@@ -12,19 +12,16 @@ and the engine. This page is the reference; the [starter project](../README.md) 
 
 ## Referencing it
 
-The DLL (and its dependency closure) ships inside an installed Thortspace. Reference it from there — the engine is
-shipped **obfuscated**, so its public API names are preserved but its internals are not exposed:
+Add the [**`Thortspace.Headless`** NuGet package](https://www.nuget.org/packages/Thortspace.Headless). It carries
+the whole engine and its dependencies, so you do not need the Thortspace app installed:
 
 ```xml
-<Reference Include="Thortspace.Headless">
-  <HintPath>$(ThortspaceSdkDir)\Thortspace.Headless.dll</HintPath>
-  <Private>false</Private>
-</Reference>
+<PackageReference Include="Thortspace.Headless" Version="1.6.959" />
 ```
 
-Target **`net8.0-windows`** (the engine is Windows-targeted). At runtime the dependency DLLs must be resolvable
-from the same folder — the starter does this with an `AssemblyResolve` handler reading `THORTSPACE_SDK_DIR` (see
-`src/Program.cs`).
+Target **`net8.0-windows`** (the engine is Windows-targeted). The package number is the Thortspace release it was
+built from, so take the newest. The engine ships **obfuscated**: its public API names are kept, its internals are
+not exposed.
 
 ## Construction
 
@@ -40,10 +37,9 @@ One engine owns a single background work pump; all calls are marshalled onto it 
 
 ## Requirements, versions & account tiers
 
-**Minimum Thortspace version: 1.6.721.** `Thortspace.Headless.dll` first shipped in **1.6.717**, and most of the
-surface here was finalised in **1.6.718** — but the full surface documented on this page (including
-`SearchSpheresAsync`, `EmbedSphereAsync`, the journeys section in `Snapshot()`, `raisedThort` in `GetTrip`, and
-the edit-batching brackets) needs **1.6.721 or later**. Reference a current install; there is no upper bound.
+**Versions.** Use the newest package; there is no upper bound. Members added after the first public releases are
+marked with the version that brought them (for example **1.6.954**). Everything unmarked has been there since
+**1.6.721**.
 
 **Account tiers.** Almost the entire API works on a **free** account — creating a **public** sphere and *all*
 content building: thorts, groups, typed paths, categories, arrangements, layout, and *authoring* journeys. Only
@@ -75,8 +71,10 @@ synchronous (marshalled + applied on the engine pump, laid out as they apply).
 | `OpenSphereAsync` | `Task<(HttpStatusCode code, string sphereId)>` `(sphereIdOrCloud)` | local id **or** numeric cloud id; becomes the editable session |
 | `NewLocalSphere` | `void` `()` | in-memory sphere, no cloud (handy for testing) |
 | `SaveAsync` | `Task<HttpStatusCode>` `()` | cloud session only; **⭐ for a _private_ sphere** (a public sphere saves on any tier); `400` = sphere frozen (see below) |
+| `DeleteSphere` | `bool` `(cloudOrLocalId)` | ⛔ **permanently** deletes a sphere, for everyone it was shared with; it cannot be undone. `false` for an id this account does not know. Open another sphere first rather than deleting the one you have open |
 | `HostSession` | `bool` `()` | host/join the realtime collaboration session for the open sphere |
 | `IsLoggedIn` / `HasSession` / `SessionIsCloud` / `CurrentSphereId` | properties | state |
+| `CurrentSphereReadOnly` | property | `true` while this account cannot edit the open sphere (someone else's sphere without edit permission, an archived sphere, or one still loading). Don't edit while it is `true`: the cloud refuses the save |
 | `SphereChanged` | `event Action<object>` | coalesced change signal (incl. a collaborator's edits) — carries a fresh snapshot |
 
 ### Content (layout-aware)
@@ -95,6 +93,13 @@ synchronous (marshalled + applied on the engine pump, laid out as they apply).
 | `GroupOfThort` | `Guid?` `(thortId)` | |
 | `SetThortCategory` | `bool` `(thortId, categoryRef)` | apply a category (colour / cross-cutting dimension) to a thort. `categoryRef` = id, name or colour word |
 | `SetGroupCategory` | `bool` `(groupId, categoryRef)` | apply a category to a whole **group** — colours its boundary circle + name plate. `"none"` (or `null`) returns it to the theme's group colour. Applies in **every arrangement** |
+| `AddOutline` | `int` `(text)` | **1.6.954** add Markdown or plain text as thorts in ONE transaction: `## Heading` starts a named group, `- item` bullets are its thorts, bullets before any heading form an unnamed group, a top `# Title` is skipped, and `[text](url)` or a bare URL becomes the thort's link. Plain lines become thorts in one group. Returns how many were added |
+| `SphereOutline` | `string` `()` | **1.6.954** the open sphere as a Markdown outline (the app's Copy Sphere as Text): unnamed groups first as bullets, then each named group as a heading with its thorts as bullets. `AddOutline` takes the same text back in |
+| `SeparateThort` | `bool` `(thortId)` | take one thort out of its group into a group of its own, leaving the rest intact |
+| `GroupByCategory` | `object` `(categorySetId?)` | replace the groups with ONE group per category, each thort moved into the group for its category. `null` = the applied category set |
+| `SearchPicturesAsync` | `Task<object>` `(query, limit)` | **1.6.910** search a photograph library for a picture to put on a thort; returns `{title, url, thumbnailUrl}` candidates (no portraits of named people, no logos) |
+| `SetThortPictureAsync` | `Task<object>` `(thortId, url, thumbnailUrl, name)` | **1.6.910** put a picture on a thort, using a url from `SearchPicturesAsync`. The image is copied into the account's own picture library first |
+| `ClearThortPicture` | `bool` `(thortId)` | **1.6.910** take the picture off a thort, leaving its text |
 | `AddCategory` | `Guid` `(name, r?, g?, b?)` | new category in the primary set (rgb 0–255) |
 | `RenameCategory` / `RemoveCategory` | `bool` | |
 | `RecolourCategory` | `bool` `(catId, r, g, b, textR?, textG?, textB?)` | background + optional text colour. Keep backgrounds **pastel** (prefer `RenameCategory`); if a background is strong/dark, set whitish text. |
@@ -104,6 +109,10 @@ synchronous (marshalled + applied on the engine pump, laid out as they apply).
 | `CreateArrangement` | `Guid` `(name)` | copy the current layout into a new, independently-rearrangeable view (non-destructive reframe) |
 | `SwitchArrangement` / `RenameArrangement` / `DeleteArrangement` / `ReorderArrangements` | `bool` | which arrangement edits/snapshots target; manage the set (keeps ≥1) |
 | `RenameSphere` / `SetSpherePublic` | `bool` | the open sphere's title / publish state. **⭐ a _private_ sphere needs a sync-enabled account to save** |
+| `SetSphereRadius` | `bool` `(radius, out error)` | **1.6.910** how big the sphere is in this arrangement: 40–420, default 140. A few groups on a large sphere read as empty space |
+| `SetTheme` | `bool` `(themeName, backdropR?, backdropG?, backdropB?, sphere1R?, sphere1G?, sphere1B?, sphere2R?, sphere2G?, sphere2B?, surfaceTexture, out error)` | **1.6.910** how the sphere looks: a built-in theme by name and/or your own backdrop colour, two-tone sphere-surface colours (0–255) and surface texture. `null` leaves a part as it is |
+| `SetSphereTheme` | `bool` `(backdropR, backdropG, backdropB, sphere1R, sphere1G, sphere1B, sphere2R, sphere2G, sphere2B)` | the colours-only form of `SetTheme` |
+| `ListThemes` | `object` `()` | **1.6.910** the theme names `SetTheme` accepts, the surface textures that ship with the app, and the theme in force |
 | `LinkSphereAsync` | `Task<(HttpStatusCode code, string otherLocalId, long otherCloudId)>` `(otherSphereIdOrCloud, nearGroupId?)` | link the open sphere to ANOTHER (bidirectional neighbourhood link, same as the app's "Add Link to Sphere"); loads the other sphere if needed. Both spheres must be on your account. Returns the linked sphere's ids — pass `otherLocalId` to `AddTripStep`'s `networkSphereId` so one journey **spans both spheres**. |
 | `EmbedSphereAsync` | `Task<(HttpStatusCode code, string portalThortId)>` `(otherSphereIdOrCloud, nearGroupId?)` | ONE-WAY embed of ANY accessible sphere — **including a public sphere by another author** — as a portal thort on the open sphere (the app's "drag a sphere onto your sphere"). Connect two portals with a pathstep to build a meta-analysis hub. |
 | `BeginEditBatch` / `EndEditBatch` | `void` `()` | bracket a burst of edits so they commit as ONE transaction instead of one per call (call `EndEditBatch` in a `finally`). Idempotent / nestable; a no-op where batching doesn't apply. Use around multi-op turns for snappier application. |
@@ -111,6 +120,12 @@ synchronous (marshalled + applied on the engine pump, laid out as they apply).
 | `Coagulate` | `void` `()` | tidy each group into a hex lattice **without** spreading groups apart |
 | `ArrangeGroup` | `bool` `(groupId, formation)` | re-lay a group's thorts: `"hex"` (default), `"line"`, `"ring"`, `"square"`, `"freeform"` |
 | `Arrange` | `object` `(scope?, style?, spacing?, reduceCrossings)` | topology-aware layout: clusters related groups + **reduces path crossings** (chain→arc, star→spokes, tree→layered, cycle→ring). `scope` null = whole arrangement; `spacing` `"spread"`/`"cluster"`. |
+| `OptimiseGroupLayout` | `object` `(iterations, capDegrees)` | **1.6.910** lay the groups out so the paths **between** groups are as short as possible, with no group crowding another and few crossings; `0, 0` = the defaults. ⚠️ Not for an arrangement whose positions carry meaning (a spectrum, a timeline, a ranking) |
+| `Untangle` | `object` `(scope?, turnGroups, maxGroupMoveDegrees)` | **1.6.921** remove unnecessary path crossings with the smallest changes: swap thorts between their group's slots, turn a group about its own axis (`turnGroups`), and nudge a group a few degrees (MCP default 10). Keeps the layout you have, so it is safe where positions carry meaning. Returns crossings before/after and the ones it could not remove |
+| `DistributeGroups` | `object` `()` | spread ALL groups as evenly as possible over the whole sphere (the app's Distribute Groups). Ignores paths |
+| `GatherGroups` | `object` `(scope?, side?, spreadDegrees?)` | the inverse: bring groups close together on one side, keeping their relative layout. `side` = a group id or name, or `front`/`back`/`left`/`right`/`up`/`down`, or `null` for their own centre; `spreadDegrees` default 40 |
+| `EncircleGroup` | `object` `(coreGroupId)` | arrange the groups path-connected to one core group in a ring around it; unconnected groups stay put |
+| `ArrangeLinks` | `int` `()` | spread the open sphere's links to OTHER spheres evenly around the arrangement, so its neighbours don't pile up. Call once per arrangement, after the sphere's own layout |
 | `Snapshot` | `object` `()` | current state of the open sphere (shape below) |
 
 ### Journeys (guided "trips") &nbsp; ⭐ *authoring is free; persisting needs a sync-enabled account*
@@ -171,6 +186,8 @@ them:
 | `SendChatMessage(text)` / `TellAi(text)` | AI → user chat delivery / user → built-in-AI message injection |
 | `PresentGate` / `GuidanceState` / `SetAiPosture` / `AiPosture` / `SetAiThinking` | the onboarding-AI's learning-gate and posture controls |
 | `IsUserInteracting` / `IsGuidanceGateActive` | live-app interaction state (always `false` headless) |
+| `TeachOnly` / `NoticeOnly` / `SocraticEnabled` / `AnswersOnlyWhenAsked` / `UserContext()` | which of the built-in AI's switches the user has on, and what it knows about the person (device, experience) |
+| `FrameStats()` | the app's frame-rate counters as `key=value;...` text; read twice and subtract for a clean window |
 
 ## Notes that bite
 
